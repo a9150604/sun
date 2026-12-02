@@ -120,6 +120,9 @@ class DmaClientTest(unittest.TestCase):
     def test_validate_batch_before_any_doorbell(self):
         with self.assertRaises(ValueError):
             self.client.commands({0: Command(4), 1: Command(3, 100, 50)})
+        for invalid in (Command(4, 1), Command(2, 5, 1)):
+            with self.assertRaisesRegex(ValueError, "offset zero"):
+                self.client.commands({0: invalid})
         self.hw.word(MAILBOX + 32, 2)
         with self.assertRaisesRegex(RuntimeError, "outstanding"):
             self.client.commands({0: Command(4), 1: Command(3, 5, 50)})

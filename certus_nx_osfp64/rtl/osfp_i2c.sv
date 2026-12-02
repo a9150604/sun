@@ -1,6 +1,8 @@
 // Single-controller, open-drain CMIS two-wire bus. At the pads, drive zero
 // for *_low=1 and high impedance otherwise. Sample the actual pad inputs.
-// start is a pulse while !busy. length counts payload bytes (1 through 256).
+// start is a pulse while !busy. length counts bytes in ONE CMIS access (1 through 8).
+// Only an indexed read emits a repeated START within its access. Each further
+// access, including any retry after a NACK, requires a new CPU-issued start.
 module osfp_i2c #(
     parameter integer CLK_HZ         = 50_000_000,
     parameter integer I2C_HZ         = 400_000,
@@ -77,7 +79,8 @@ module osfp_i2c_array #(
     localparam integer Q_WIDTH = Q <= 1 ? 1 : $clog2(Q);
     localparam integer T_WIDTH = MAX_WAIT <= 1 ? 1 : $clog2(MAX_WAIT);
     localparam logic [1:0] OP_READ = 0, OP_WRITE = 1, OP_CURRENT = 2;
-    localparam logic [2:0] OK = 0, NACK = 1, TIMEOUT = 2, INVALID = 3, ARB_LOST = 4;
+    localparam logic [2:0] OK = 0, NACK = 1, TIMEOUT = 2, INVALID = 3,
+                           ARB_LOST = 4, INITIAL_NACK = 5;
     localparam logic [4:0] IDLE=0,
                            BUS_FREE=1,
                            START_FALL=2,
@@ -104,19 +107,18 @@ module osfp_i2c_array #(
         logic [4:0] state;
         logic [2:0] byte_kind;
         logic [1:0] saved_op;
-        logic [7:0] saved_addr, shift, byte_index;
-        logic [8:0] last_index;
+        logic [7:0] saved_addr, shift;
+        logic [2:0] byte_index, last_index;
         logic [3:0] symbol;
-        logic slave_nack, more_segments;
-        logic [11:0] write_retries;
-        logic [2:0] segment_index, error;
+        logic slave_nack;
+        logic [2:0] error;
         logic [Q_WIDTH-1:0] quarter_count;
         logic [T_WIDTH-1:0] wait_count;
     } bus_context_t;
 
     // No bulk reset on this memory, so it can map to distributed RAM.
     bus_context_t cur, nxt;
-    localparam integer CTX_BITS = 67 + Q_WIDTH + T_WIDTH;
+    localparam integer CTX_BITS = 40 + Q_WIDTH + T_WIDTH;
     logic [CTX_BITS-1:0] contexts [0:PORTS-1];
     // synthesis translate_off
     initial begin
@@ -152,10 +154,7 @@ module osfp_i2c_array #(
     wire [7:0] tx_byte = tx_data[8*active_slot+:8];
     wire scl_high = scl_sync[active_slot];
     wire sda_high = sda_sync[active_slot];
-    wire [7:0] absolute_addr = cur.saved_addr + cur.byte_index;
-    wire last_byte = {1'b0,cur.byte_index} == cur.last_index;
-    wire segment_last = last_byte || (&cur.segment_index) ||
-                         (cur.saved_op != OP_CURRENT && (&absolute_addr[6:0]));
+    wire last_byte = cur.byte_index == cur.last_index;
     wire waiting = (((cur.state == BUS_FREE) || (cur.state == STOP_FREE)) &&
                     !(scl_high && sda_high)) ||
                    (((cur.state == BIT_SAMPLE) || (cur.state == RESTART_WAIT) ||
@@ -187,7 +186,7 @@ module osfp_i2c_array #(
         if (cur.state == IDLE) begin
             nxt.quarter_count = 0;
             if (start[active_slot] || pending[active_slot]) begin
-                if (cmd_len == 0 || cmd_len > 9'd256 || cmd_op > OP_CURRENT) begin
+                if (cmd_len == 0 || cmd_len > 9'd8 || cmd_op > OP_CURRENT) begin
                     send_done = 1;
                     nxt.error = INVALID;
                 end else begin
@@ -196,10 +195,7 @@ module osfp_i2c_array #(
                     nxt.saved_op = cmd_op;
                     nxt.byte_index = 0;
                     clear_prefetch = 1;
-                    nxt.segment_index = 0;
-                    nxt.more_segments = 0;
-                    nxt.write_retries = 0;
-                    nxt.last_index = cmd_len - 1'b1;
+                    nxt.last_index = cmd_len[2:0] - 1'b1;
                     nxt.symbol = 0;
                     nxt.slave_nack = 0;
                     nxt.byte_kind = cmd_op == OP_CURRENT ? ADDRESS_READ : ADDRESS_WRITE;
@@ -214,19 +210,10 @@ module osfp_i2c_array #(
             send_done = 1;
             nxt.state = IDLE;
         end else if (cur.state == INTERVAL) begin
-            // Complete tBUF before accepting another descriptor, including
-            // after a NACK. A chained segment starts with a fresh START.
+            // Each valid descriptor finishes one STOP and tBUF before done.
             if (cur.wait_count == T_WIDTH'(BUF_CYCLES-1)) begin
-                if (cur.more_segments) begin
-                    nxt.more_segments = 0;
-                    nxt.byte_kind = cur.saved_op == OP_CURRENT ? ADDRESS_READ : ADDRESS_WRITE;
-                    nxt.shift = cur.saved_op == OP_CURRENT ? 8'ha1 : 8'ha0;
-                    nxt.symbol = 0;
-                    nxt.state = BUS_FREE;
-                end else begin
-                    send_done = 1;
-                    nxt.state = IDLE;
-                end
+                send_done = 1;
+                nxt.state = IDLE;
             end
         end else if (cur.state == RESTART_START) begin
             // B-4 also gives 20 us between ACK and the next START.
@@ -256,7 +243,7 @@ module osfp_i2c_array #(
                 end
                 BIT_SETUP: begin
                     if (cur.symbol == 8)
-                        next_sda_low = cur.byte_kind == READ_BYTE && !segment_last;
+                        next_sda_low = cur.byte_kind == READ_BYTE && !last_byte;
                     else if (cur.byte_kind == READ_BYTE)
                         next_sda_low = 0;
                     else if (cur.byte_kind == WRITE_BYTE && cur.symbol == 0) begin
@@ -264,7 +251,7 @@ module osfp_i2c_array #(
                         // giving a shared memory ample time to serve every lane.
                         next_sda_low = !tx_byte[7];
                         nxt.shift = tx_byte;
-                        set_prefetch = 1;
+                        set_prefetch = !last_byte;
                     end else
                         next_sda_low = !cur.shift[7];
                     nxt.state = BIT_RISE;
@@ -300,23 +287,18 @@ module osfp_i2c_array #(
                         nxt.symbol = 0;
                         nxt.state = BIT_SETUP;
                         if (cur.byte_kind != READ_BYTE && cur.slave_nack) begin
-                            // A target may hold off new writes for up to
-                            // 80 ms after an EEPROM write. When a logical
-                            // write spans segments, retry only an unaccepted
-                            // address, never replay accepted data. 4095
-                            // retries at >=20 us each cover that interval.
-                            if (cur.saved_op == OP_WRITE && cur.byte_kind == ADDRESS_WRITE &&
-                                cur.byte_index != 0 && !(&cur.write_retries)) begin
-                                nxt.write_retries = cur.write_retries + 1'b1;
-                                nxt.more_segments = 1;
-                            end else
+                            // Firmware can safely retry an unaccepted write
+                            // control byte. A later NACK can follow side effects.
+                            if (cur.byte_kind == ADDRESS_WRITE ||
+                                (cur.saved_op == OP_CURRENT && cur.byte_kind == ADDRESS_READ))
+                                nxt.error = INITIAL_NACK;
+                            else
                                 nxt.error = NACK;
                             nxt.state = STOP_SETUP;
                         end else case (cur.byte_kind)
                             ADDRESS_WRITE: begin
                                 nxt.byte_kind = OFFSET_BYTE;
-                                nxt.shift = absolute_addr;
-                                nxt.write_retries = 0;
+                                nxt.shift = cur.saved_addr;
                             end
                             OFFSET_BYTE: begin
                                 if (cur.saved_op == OP_READ) begin
@@ -329,13 +311,9 @@ module osfp_i2c_array #(
                             ADDRESS_READ: nxt.byte_kind = READ_BYTE;
                             READ_BYTE, WRITE_BYTE: begin
                                 if (cur.byte_kind == READ_BYTE) send_byte = 1;
-                                nxt.segment_index = cur.segment_index + 1'b1;
-                                if (segment_last) begin
-                                    nxt.segment_index = 0;
-                                    nxt.more_segments = !last_byte;
+                                if (last_byte)
                                     nxt.state = STOP_SETUP;
-                                end
-                                if (!last_byte)
+                                else
                                     nxt.byte_index = cur.byte_index + 1'b1;
                             end
                             default: nxt.state = STOP_SETUP;

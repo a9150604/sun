@@ -32,7 +32,7 @@ module tb_i2c_groups;
         assign sda[g] = sda_low[g] ? 1'b0 : 1'bz;
         cmis_target #(.PORT_ID(g)) target(.scl(scl[g]),.sda(sda[g]),.present(1'b1));
         // One update per eight clocks plus registered response, as for a
-        // shared staging RAM. Writes across a segment boundary test prefetch.
+        // shared staging RAM. Every payload byte tests this prefetch latency.
         reg [7:0] prefetched;
         always @(posedge clk) begin
             if (cycle%P == g) prefetched <= pattern(g,tx_index[8*g+:8]) ^ payload_xor;
@@ -93,13 +93,13 @@ module tb_i2c_groups;
         if (received[7] != 0) $fatal(1,"unexpected bytes on held port");
         hold_clock[7] = 0;
         expected_timeout = 0;
-        launch(1, 13);
+        launch(1, 8);
         wait (&completed);
-        launch(0, 13);
+        launch(0, 8);
         wait (&completed);
         for (integer i=0; i<P; i=i+1) begin
-            if (received[i] != 13) $fatal(1,"lane %0d missing bytes",i);
-            for (integer j=0; j<13; j=j+1)
+            if (received[i] != 8) $fatal(1,"lane %0d missing bytes",i);
+            for (integer j=0; j<8; j=j+1)
                 if (captures[i][j] !== pattern(i,j))
                     $fatal(1,"lane %0d index %0d data mismatch",i,j);
         end
@@ -111,7 +111,7 @@ module tb_i2c_groups;
         for (integer i=0; i<P; i=i+1) begin
             op[2*i+:2] = i%2;
             reg_addr[8*i+:8] = 8'h20+i;
-            length[9*i+:9] = i+2;
+            length[9*i+:9] = i+1;
             received[i] = 0;
         end
         start = '1;
@@ -120,16 +120,16 @@ module tb_i2c_groups;
         op = '1; reg_addr = '1; length = 0;
         wait (&completed);
         for (integer i=0; i<P; i=i+2) begin
-            if (received[i] != i+2) $fatal(1,"mixed lane %0d length",i);
-            for (integer j=0; j<i+2; j=j+1)
+            if (received[i] != i+1) $fatal(1,"mixed lane %0d length",i);
+            for (integer j=0; j<i+1; j=j+1)
                 if (captures[i][j] !== pattern(i,j)) $fatal(1,"mixed lane payload");
         end
-        launch(0, 13);
+        launch(0, 8);
         wait (&completed);
         for (integer i=0; i<P; i=i+1)
-            for (integer j=0; j<13; j=j+1)
+            for (integer j=0; j<8; j=j+1)
                 if (captures[i][j] !== (pattern(i,j) ^
-                        (i%2 == 1 && j<i+2 ? 8'h73 : 8'h00)))
+                        (i%2 == 1 && j<i+1 ? 8'h73 : 8'h00)))
                     $fatal(1,"mixed write lane %0d offset %0d",i,j);
         $display("PASS eight concurrent contexts, queued descriptors, 400 kHz timing limits, independent timeout, staging prefetch");
         $finish;

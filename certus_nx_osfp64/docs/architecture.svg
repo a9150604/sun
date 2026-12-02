@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="960" viewBox="0 0 1240 960" role="img" aria-labelledby="title desc" xml:lang="zh-Hant">
+  <title id="title">64 埠 OSFP 管理架構</title>
+  <desc id="desc">Host CPU 經 PCIe DMA 存取 mailbox 或快取。UART 透過 MMIO 連到 PicoRV32，使用每群 8 bytes 的專用緩衝區。每筆前景與輪詢交易都由 PicoRV32 寫指定埠的 DESC 與 CMD。八群 master 使用 64 對獨立 SCL 和 SDA 連接 OSFP。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="8.4" refY="5" orient="auto-start-reverse"><path d="M0,0L9,5L0,10Z" fill="#344558"/></marker>
+    <style>
+      text{font-family:"Noto Sans CJK TC","Microsoft JhengHei","PingFang TC",sans-serif;fill:#183047}
+      .title{font-size:32px;font-weight:700}.sub{font-size:17px;fill:#44596a}.part{font-size:18px;font-weight:700}
+      .name{font-size:20px;font-weight:700}.body{font-size:15px}.signal{font-size:14px;fill:#425361}
+      .box{stroke:#526d80;stroke-width:1.6;rx:7}.host{fill:#fff}.dma{fill:#def0ec;stroke:#468372}
+      .ctrl{fill:#eceaf8;stroke:#786ba0}.mem{fill:#fff3dc;stroke:#a8843e}.bus{fill:#e3ecf3;stroke:#66859c}
+      .wire{fill:none;stroke:#344558;stroke-width:2.1;marker-end:url(#arrow)}.bi{marker-start:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1240" height="960" fill="#fff"/>
+  <text x="42" y="45" class="title">64 埠 OSFP 管理架構</text>
+  <text x="43" y="75" class="sub">PicoRV32 啟動每一筆 I²C 交易；主機可經 PCIe DMA 直接搬移已發佈的監測影像。</text>
+
+  <rect x="64" y="106" width="472" height="67" class="box host"/>
+  <text x="84" y="135" class="name">Host CPU 與主機 RAM</text>
+  <text x="84" y="158" class="body">BAR0 控制 DMA；descriptor 指定 FPGA local 位址</text>
+  <rect x="704" y="106" width="472" height="67" class="box host"/>
+  <text x="724" y="135" class="name">UART 測試主機</text>
+  <text x="724" y="158" class="body">request / response，115200 baud，8N1</text>
+
+  <rect x="28" y="214" width="1184" height="622" rx="12" fill="#f6f8fa" stroke="#a7bac8" stroke-width="2"/>
+  <text x="620" y="241" text-anchor="middle" class="part">Certus-NX LFD2NX-65-9BG484I</text>
+  <text x="1191" y="241" text-anchor="end" class="signal">Radiant 2025.2.1</text>
+  <path class="wire bi" d="M300 177V263"/>
+  <text x="316" y="197" class="signal">PCIe Gen2 x1</text>
+  <path class="wire bi" d="M940 177V263"/>
+  <text x="956" y="197" class="signal">UART TX / RX</text>
+
+  <rect x="64" y="266" width="472" height="62" class="box dma"/>
+  <text x="84" y="293" class="name">Lattice PCIe x1 IP v3.0.1</text>
+  <text x="84" y="316" class="body">DMA only，H2F 與 F2H 各一個 channel</text>
+  <rect x="704" y="266" width="472" height="62" class="box ctrl"/>
+  <text x="724" y="293" class="name">UART 周邊</text>
+  <text x="724" y="316" class="body">RX FIFO / TX，映射至 CPU 的 UART MMIO</text>
+  <path class="wire bi" d="M300 332V371"/>
+  <text x="316" y="357" class="signal">m0_dma_axi　32-bit AXI4-MM</text>
+  <path class="wire bi" d="M940 332V371"/>
+  <text x="956" y="357" class="signal">STATUS / DATA</text>
+
+  <rect x="64" y="374" width="472" height="73" class="box dma"/>
+  <text x="84" y="403" class="name">DMA burst target</text>
+  <text x="84" y="430" class="body">權限檢查、地址別名、讀寫回應與 backpressure</text>
+  <rect x="704" y="374" width="472" height="73" class="box ctrl"/>
+  <text x="724" y="403" class="name">PicoRV32 與 16 KiB 韌體 RAM</text>
+  <text x="724" y="430" class="body">解碼命令，決定埠、操作、範圍、優先序與發佈時機</text>
+
+  <path class="wire bi" d="M300 451V493"/>
+  <text x="316" y="478" class="signal">host valid / ready</text>
+  <path class="wire bi" d="M940 451V493"/>
+  <text x="956" y="478" class="signal">CPU native MMIO</text>
+  <rect x="64" y="496" width="1112" height="56" class="box bus"/>
+  <text x="620" y="530" text-anchor="middle" class="name">osfp_soc　共享 mailbox 與 I²C bank 的存取仲裁</text>
+
+  <path class="wire bi" d="M172 556V595"/><path class="wire bi" d="M396 556V595"/>
+  <path class="wire bi" d="M620 556V595"/><path class="wire" d="M844 595V556"/>
+  <path class="wire bi" d="M1068 556V595"/>
+  <rect x="64" y="598" width="216" height="83" class="box mem"/>
+  <text x="76" y="625" class="name">16 KiB mailbox</text>
+  <text x="76" y="648" class="body">req / ack / status</text>
+  <text x="76" y="670" class="body">CPU 定時監測副本</text>
+  <rect x="288" y="598" width="216" height="83" class="box mem"/>
+  <text x="300" y="625" class="name">DMA staging</text>
+  <text x="300" y="648" class="body">Host 讀／寫 payload</text>
+  <text x="300" y="670" class="body">128 bytes / 埠（預設）</text>
+  <rect x="512" y="598" width="216" height="83" class="box ctrl"/>
+  <text x="524" y="625" class="name">UART scratch</text>
+  <text x="524" y="648" class="body">CPU 專用，8 bytes / 群</text>
+  <text x="524" y="670" class="body">CSR +0x28、+0x2C</text>
+  <rect x="736" y="598" width="216" height="83" class="box mem"/>
+  <text x="748" y="625" class="name">Polling cache</text>
+  <text x="748" y="648" class="body">shadow 與已發佈 bank</text>
+  <text x="748" y="670" class="body">2 × 128 bytes / 埠（預設）</text>
+  <rect x="960" y="598" width="216" height="83" class="box ctrl"/>
+  <text x="972" y="625" class="name">64 套 master CSR</text>
+  <text x="972" y="648" class="body">CPU 寫 DESC / CMD 啟動</text>
+  <text x="972" y="670" class="body">寫 META 發佈，SEQ 遞增</text>
+
+  <path class="wire bi" d="M396 685V741"/><path class="wire bi" d="M620 685V741"/>
+  <path class="wire" d="M844 741V685"/><path class="wire bi" d="M1068 685V741"/>
+  <text x="407" y="716" class="signal">TX / RX</text><text x="631" y="716" class="signal">TX / RX</text>
+  <text x="855" y="716" class="signal">RX</text><text x="1079" y="716" class="signal">命令 / 狀態</text>
+  <rect x="348" y="744" width="828" height="69" class="box bus"/>
+  <text x="368" y="773" class="name">64 個 I²C master　｜　8 群 × 8 埠</text>
+  <text x="368" y="798" class="body">各埠保存線路狀態；每群逐時脈更新其 8 個埠，64 條匯流排可並行。</text>
+  <path class="wire bi" d="M761 817V880"/>
+  <text x="776" y="861" class="signal">64 對獨立、open-drain SCL / SDA</text>
+  <rect x="348" y="883" width="828" height="56" class="box host"/>
+  <text x="762" y="917" text-anchor="middle" class="name">OSFP 0　…　OSFP 63　｜　每埠一個 CMIS 5.3 模組（7-bit 地址 0x50）</text>
+</svg>

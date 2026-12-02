@@ -4,7 +4,7 @@ CFLAGS := -march=rv32i_zicsr -mabi=ilp32 -Os -g0 -ffreestanding -fno-builtin -fn
 all: firmware.hex
 build/firmware.elf: start.S main.c memory.ld
 	mkdir -p build
-	$(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--build-id=none,-T,memory.ld,-Map,build/firmware.map -o $@ start.S main.c
+	$(CROSS)gcc $(CFLAGS) -nostdlib -Wl,--build-id=none,-T,memory.ld,-Map,build/firmware.map -o $@ start.S main.c -lgcc
 build/firmware.bin: build/firmware.elf
 	$(CROSS)objcopy -O binary $< $@
 firmware.hex: build/firmware.bin bin2hex.py

@@ -75,9 +75,9 @@ module osfp_bank #(
     end
 endmodule
 
-// The command/publication controller visits each wire engine once per round.
-// Receive-byte and completion pulses are held until its slot; the minimum
-// wire byte time is much longer than eight fabric clocks.
+// One CMD write launches at most one addressed wire transaction. The time
+// slot multiplexes register-file and EBR ports across the independent buses.
+// Firmware chooses every descriptor and the moment each snapshot is published.
 module osfp_group #(
     parameter integer PORTS=8, CACHE_BYTES=128, FG_BYTES=128, CLK_HZ=50_000_000,
                       I2C_HZ=400_000, TIMEOUT_CYCLES=CLK_HZ/40, POLL_TOP=127
@@ -92,7 +92,6 @@ module osfp_group #(
     inout wire [PORTS-1:0] scl, sda
 );
     localparam [2:0] CACHE=1, BUFFER=2, CSR=3, SEQ_ALIAS=4, META_ALIAS=5;
-    localparam [1:0] IDLE=0, POLLING=1, FOREGROUND=2;
     localparam [8:0] DEFAULT_LEN=(CACHE_BYTES>POLL_TOP+1)?POLL_TOP+1:CACHE_BYTES;
     localparam [17:0] DEFAULT_CFG={1'b0,DEFAULT_LEN,8'd0};
     logic [2:0] slot;
@@ -100,36 +99,76 @@ module osfp_group #(
         if (rst || slot == PORTS-1) slot <= 0;
         else slot <= slot + 1'b1;
 
-    // Software writes descriptor/config storage through one addressed port.
-    // Empty-valid bits implement reset without clearing the memories.
+    // CPU-visible software settings never start an I2C transfer. The live
+    // descriptor is copied on CMD so subsequent MMIO writes cannot alter it.
     logic [17:0] cfg_mem [0:PORTS-1];
-    logic [18:0] desc_mem [0:PORTS-1], request_mem [0:PORTS-1];
+    logic [31:0] desc_mem [0:PORTS-1], request_mem [0:PORTS-1];
     logic [PORTS-1:0] cfg_written, desc_written, issued, retired, submitted;
-    logic [PORTS-1:0] rejected, bad_cfg;
+    logic [PORTS-1:0] rejected, bad_cfg, shadow_request, scratch_request;
     wire outstanding = issued[host_port] != retired[host_port];
     wire pending = issued[slot] != retired[slot];
     wire [17:0] host_cfg = cfg_written[host_port] ? cfg_mem[host_port] : DEFAULT_CFG;
-    wire [17:0] poll_cfg = cfg_written[slot] ? cfg_mem[slot] : DEFAULT_CFG;
-    wire [18:0] host_desc = desc_written[host_port] ? desc_mem[host_port] : 0;
-    wire [18:0] req = request_mem[slot]; // length, offset, op
     wire [31:0] cfg_word = {host_cfg[17],14'd0,host_cfg[16:0]};
-    wire [31:0] desc_word = {7'd0,host_desc[18:10],host_desc[9:2],6'd0,host_desc[1:0]};
+    wire [31:0] desc_word = desc_written[host_port] ? desc_mem[host_port] : 0;
+    wire [31:0] desc = request_mem[slot];
+    wire [7:0] cursor = desc[31:24], length = desc[23:16], reg_addr = desc[15:8];
+    wire to_shadow = desc[2];
+    wire use_scratch = desc[3];
+    wire [1:0] op = desc[1:0];
+    wire [8:0] buffer_end = {1'b0,cursor} + {1'b0,length};
+    wire valid_desc = length != 0 && length <= 8 && op != 3 &&
+                      (use_scratch ? (!to_shadow && cursor == 0) :
+                       to_shadow ? (op == 0 && buffer_end <= CACHE_BYTES) :
+                       buffer_end <= FG_BYTES);
     wire [31:0] mask = {{8{wstrb[3]}},{8{wstrb[2]}},{8{wstrb[1]}},{8{wstrb[0]}}};
     wire [31:0] cfg_next = (wdata & mask) | (cfg_word & ~mask);
-    wire [31:0] desc_next = (wdata & mask) | (desc_word & ~mask);
     wire valid_cfg = cfg_next[16:8] != 0 && cfg_next[16:8] <= CACHE_BYTES &&
                      ({2'b0,cfg_next[7:0]}+{1'b0,cfg_next[16:8]}) <= POLL_TOP+1;
     wire csr_wr = valid && writable && write && region == CSR;
     wire submit = csr_wr && addr == 8'h14 && wstrb[0] && wdata[0];
+    wire publish = csr_wr && addr == 8'h04;
     wire wr_cfg = csr_wr && addr == 0;
+
+    // Guard explicit publication against unfilled bytes and stale shadow RAM.
+    // A successful indexed read at cursor zero begins a fresh contiguous run.
+    typedef struct packed {
+        logic active;
+        logic [3:0] last_error, poll_error;
+        logic [23:0] failures;
+        logic shadow_epoch;
+        logic [7:0] shadow_start;
+        logic [8:0] covered;
+    } context_t;
+    context_t ctx, next_ctx, host_ctx;
+    localparam integer CONTEXT_BITS = 1+4+4+24+1+8+9;
+    logic [CONTEXT_BITS-1:0] contexts [0:PORTS-1];
+    // synthesis translate_off
+    initial if ($bits(ctx) != CONTEXT_BITS) $fatal(1,"command context width");
+    // synthesis translate_on
+    logic [PORTS-1:0] initialized, published;
+    logic [48:0] publications [0:PORTS-1]; // sequence, length, start
+    wire [48:0] pub = published[host_port] ? publications[host_port] : 49'b0;
+    wire [31:0] generation = pub[48:17];
+    wire host_bank = generation[0];
+    wire slot_bank = published[slot] && publications[slot][17];
+    always_comb begin
+        ctx = initialized[slot] ? contexts[slot] : '0;
+        host_ctx = initialized[host_port] ? contexts[host_port] : '0;
+    end
+    wire can_publish = !outstanding && (&wstrb) && wdata[31] &&
+                       host_ctx.covered != 0 && host_ctx.shadow_epoch == host_bank &&
+                       wdata[16:0] == {host_ctx.covered,host_ctx.shadow_start};
     always_ff @(posedge clk) begin
         if (rst) begin
             cfg_written <= 0;
             desc_written <= 0;
             submitted <= 0;
             issued <= 0;
+            shadow_request <= 0;
+            scratch_request <= 0;
             rejected <= 0;
             bad_cfg <= 0;
+            published <= 0;
         end else begin
             if (wr_cfg) begin
                 bad_cfg[host_port] <= !valid_cfg;
@@ -140,7 +179,7 @@ module osfp_group #(
             end
             if (csr_wr && addr == 8'h10) begin
                 desc_written[host_port] <= 1;
-                desc_mem[host_port] <= {desc_next[24:16],desc_next[15:8],desc_next[1:0]};
+                desc_mem[host_port] <= (wdata & mask) | (desc_word & ~mask);
             end
             if (csr_wr && addr == 8'h18 && wstrb[0] && wdata[2])
                 rejected[host_port] <= 0;
@@ -149,42 +188,23 @@ module osfp_group #(
                 else begin
                     submitted[host_port] <= 1;
                     issued[host_port] <= !issued[host_port];
-                    request_mem[host_port] <= host_desc;
+                    shadow_request[host_port] <= desc_word[2];
+                    scratch_request[host_port] <= desc_word[3];
+                    request_mem[host_port] <= desc_word;
                 end
+            end
+            if (publish) begin
+                if (can_publish) begin
+                    published[host_port] <= 1;
+                    publications[host_port] <= {generation+32'd1,wdata[16:0]};
+                end else rejected[host_port] <= 1;
             end
         end
     end
 
-    // Slot context is written by one scheduler, irrespective of port count.
-    typedef struct packed {
-        logic [1:0] state;
-        logic [7:0] start_addr;
-        logic [8:0] scan_len;
-        logic [7:0] chunk_base;
-        logic [3:0] chunk_len;
-        logic [3:0] fg_error, poll_error;
-        logic [23:0] failures;
-        logic [31:0] generation;
-        logic bank, published;
-        logic [8:0] published_len;
-        logic [7:0] published_start;
-    } context_t;
-    context_t ctx, next_ctx, host_ctx;
-    // The explicit layout width supports both Radiant and the Verilog
-    // front ends used for open-source simulation and resource estimates.
-    localparam integer CONTEXT_BITS = 2+8+9+8+4+4+4+24+32+1+1+9+8;
-    logic [CONTEXT_BITS-1:0] contexts [0:PORTS-1];
-    // synthesis translate_off
-    initial if ($bits(ctx) != CONTEXT_BITS) $fatal(1,"scheduler context width");
-    // synthesis translate_on
-    logic [PORTS-1:0] initialized;
-    always_comb begin
-        ctx = initialized[slot] ? contexts[slot] : '0;
-        host_ctx = initialized[host_port] ? contexts[host_port] : '0;
-    end
     wire [PORTS-1:0] done, rx_valid, scl_low, sda_low;
     wire [PORTS*3-1:0] errors;
-    wire [PORTS*8-1:0] rx_indices, rx_bytes, tx_indices, tx_data;
+    wire [PORTS*8-1:0] rx_indices, rx_bytes, tx_indices, tx_data, staging_data;
     wire [2:0] error = errors[slot*3+:3];
     wire [7:0] rx_index = rx_indices[slot*8+:8];
     wire [7:0] rx_byte = rx_bytes[slot*8+:8];
@@ -204,83 +224,39 @@ module osfp_group #(
             end
         end
     end
-    wire polling = ctx.state == POLLING;
-    wire [7:0] byte_offset = polling ? ctx.chunk_base + rx_index : rx_index;
-    wire [7:0] rx_address = ctx.start_addr + byte_offset;
-    wire [8:0] chunk_end = {1'b0,ctx.chunk_base}+ctx.chunk_len;
-    wire urgent = (submit || wr_cfg) && host_port == slot;
-    logic launch, retire;
-    logic [1:0] op;
-    logic [8:0] length;
-    logic [7:0] reg_addr;
-    function automatic [3:0] chunk_size(input [7:0] first, input [8:0] count);
-        logic [7:0] to_boundary;
-        logic [3:0] capped;
-        begin
-            // A read may not cross the Lower/Upper Memory boundary.
-            to_boundary = 8'd128 - {1'b0,first[6:0]};
-            capped = count > 8 ? 4'd8 : count[3:0];
-            chunk_size = to_boundary < capped ? to_boundary[3:0] : capped;
-        end
-    endfunction
+    wire [7:0] byte_offset = cursor + rx_index;
+    wire [7:0] rx_address = reg_addr + rx_index;
+    wire launch = !ctx.active && pending && valid_desc;
+    wire invalid = !ctx.active && pending && !valid_desc;
+    wire retire = invalid || (ctx.active && finished);
+    wire [3:0] result = invalid ? 4'd3 : {1'b0,error};
+    wire extends_shadow = ctx.covered != 0 && ctx.shadow_epoch == slot_bank &&
+                          {1'b0,cursor} == ctx.covered &&
+                          ({1'b0,ctx.shadow_start}+ctx.covered) == {1'b0,reg_addr};
     always_comb begin
-        launch = 0;
-        retire = 0;
-        op = 0;
-        length = 0;
-        reg_addr = 0;
         next_ctx = ctx;
-        case (ctx.state)
-            IDLE: if (pending) begin
-                if (req[1:0] == 3 || req[18:10] == 0 || req[18:10] > FG_BYTES) begin
-                    next_ctx.fg_error = 3;
-                    retire = 1;
+        if (launch) next_ctx.active = 1;
+        if (retire) begin
+            next_ctx.active = 0;
+            next_ctx.last_error = result;
+            if (to_shadow) begin
+                // The public monitor ABI groups all NACKs under 1. STAT also
+                // exposes raw code 5 for firmware's address-holdoff handling.
+                next_ctx.poll_error = result == 5 ? 4'd1 : result;
+                if (result != 0) begin
+                    next_ctx.covered = 0;
+                    if (!(&ctx.failures)) next_ctx.failures = ctx.failures + 1'b1;
+                end else if (cursor == 0) begin
+                    next_ctx.shadow_epoch = slot_bank;
+                    next_ctx.shadow_start = reg_addr;
+                    next_ctx.covered = {1'b0,length};
+                end else if (extends_shadow) begin
+                    next_ctx.covered = buffer_end;
                 end else begin
-                    launch = 1;
-                    op = req[1:0];
-                    reg_addr = req[9:2];
-                    length = req[18:10];
-                    next_ctx.state = FOREGROUND;
-                    next_ctx.start_addr = reg_addr;
-                    next_ctx.fg_error = 0;
-                end
-            end else if (poll_cfg[17] && !urgent) begin
-                launch = 1;
-                reg_addr = poll_cfg[7:0];
-                length = chunk_size(reg_addr,poll_cfg[16:8]);
-                next_ctx.state = POLLING;
-                next_ctx.start_addr = reg_addr;
-                next_ctx.scan_len = poll_cfg[16:8];
-                next_ctx.chunk_base = 0;
-                next_ctx.chunk_len = length[3:0];
-            end
-            POLLING: if (finished) begin
-                next_ctx.state = IDLE;
-                next_ctx.poll_error = {1'b0,error};
-                if (error != 0) begin
-                    if (!(&ctx.failures)) next_ctx.failures = ctx.failures+1'b1;
-                end else if (chunk_end == ctx.scan_len) begin
-                    next_ctx.generation = ctx.generation + 1'b1;
-                    next_ctx.bank = !ctx.bank;
-                    next_ctx.published = 1;
-                    next_ctx.published_start = ctx.start_addr;
-                    next_ctx.published_len = ctx.scan_len;
-                end else if (poll_cfg == {1'b1,ctx.scan_len,ctx.start_addr} && !pending && !urgent) begin
-                    launch = 1;
-                    reg_addr = ctx.start_addr + chunk_end[7:0];
-                    length = chunk_size(reg_addr,ctx.scan_len-chunk_end);
-                    next_ctx.state = POLLING;
-                    next_ctx.chunk_base = chunk_end[7:0];
-                    next_ctx.chunk_len = length[3:0];
+                    next_ctx.covered = 0;
                 end
             end
-            FOREGROUND: if (finished) begin
-                retire = 1;
-                next_ctx.fg_error = {1'b0,error};
-                next_ctx.state = IDLE;
-            end
-            default: next_ctx.state = IDLE;
-        endcase
+        end
     end
     always_ff @(posedge clk) begin
         if (rst) begin
@@ -299,7 +275,7 @@ module osfp_group #(
     osfp_i2c_array #(.PORTS(PORTS), .CLK_HZ(CLK_HZ), .I2C_HZ(I2C_HZ),
                      .TIMEOUT_CYCLES(TIMEOUT_CYCLES)) masters (
         .clk(clk), .rst_n(!rst), .start(starts), .op({PORTS{op}}),
-        .reg_addr({PORTS{reg_addr}}), .length({PORTS{length}}),
+        .reg_addr({PORTS{reg_addr}}), .length({PORTS{1'b0,length}}),
         .tx_index(tx_indices), .tx_data(tx_data), .rx_valid(rx_valid),
         .rx_index(rx_indices), .rx_data(rx_bytes), .busy(), .done(done),
         .error(errors), .scl_i(scl), .sda_i(sda), .scl_low(scl_low), .sda_low(sda_low)
@@ -308,15 +284,38 @@ module osfp_group #(
     wire memory_region = region == CACHE || region == BUFFER;
     wire buffer_ready;
     wire [31:0] buffer_data;
-    wire [8:0] cache_len = host_ctx.published ? host_ctx.published_len : 0;
+    wire [8:0] cache_len = pub[16:8];
+    wire [7:0] tx_byte_addr = cursor + tx_indices[slot*8+:8];
+    // UART and DMA must not share payload bytes, including while a DMA
+    // command is only queued in its mailbox. Firmware serializes use of
+    // these two CPU scratch words across members of the group. Their CSR
+    // addresses are aliases; each DMA staging area is still per-port.
+    logic [63:0] scratch;
+    wire scratch_store = csr_wr && (addr == 8'h28 || addr == 8'h2c);
+    for (genvar b=0;b<8;b=b+1) begin : g_scratch_byte
+        always_ff @(posedge clk) begin
+            if (rst)
+                scratch[b*8+:8] <= 0;
+            else if (got_rx && use_scratch && rx_index == b)
+                scratch[b*8+:8] <= rx_byte;
+            else if (scratch_store && addr[2] == b/4 && wstrb[b%4])
+                scratch[b*8+:8] <= wdata[(b%4)*8+:8];
+        end
+    end
+    for (genvar p=0;p<PORTS;p=p+1) begin : g_tx_route
+        wire [2:0] index = tx_indices[p*8+:3];
+        assign tx_data[p*8+:8] = scratch_request[p] ? scratch[index*8+:8] :
+                                                      staging_data[p*8+:8];
+    end
+    wire staging_locked = outstanding && !shadow_request[host_port] && !scratch_request[host_port];
     osfp_buffers #(.PORTS(PORTS), .CACHE_BYTES(CACHE_BYTES), .FG_BYTES(FG_BYTES)) buffers (
         .clk(clk), .rst(rst), .host_valid(valid && memory_region), .host_write(write),
         .host_cache(region == CACHE), .host_port(host_port), .host_byte(addr),
         .host_wstrb(wstrb), .host_wdata(wdata), .host_ready(buffer_ready),
-        .host_rdata(buffer_data), .host_bank(host_ctx.bank), .host_locked(outstanding),
-        .host_len(cache_len), .slot(slot), .rx_we(got_rx),
-        .rx_cache(polling), .rx_bank(!ctx.bank), .rx_offset(byte_offset), .rx_byte(rx_byte),
-        .tx_index(tx_indices[slot*8+:8]), .tx_prefetch(tx_data)
+        .host_rdata(buffer_data), .host_bank(host_bank), .host_locked(staging_locked),
+        .host_len(cache_len), .slot(slot), .rx_we(got_rx && !use_scratch),
+        .rx_cache(to_shadow), .rx_bank(!slot_bank), .rx_offset(byte_offset), .rx_byte(rx_byte),
+        .tx_index(tx_byte_addr), .tx_prefetch(staging_data)
     );
     assign ready = !memory_region || buffer_ready;
 
@@ -325,7 +324,7 @@ module osfp_group #(
     logic [47:0] sticky [0:PORTS-1];
     wire [47:0] clear_mask = addr == 8'h20 ? {16'd0,wdata & mask} :
                               addr == 8'h24 ? {(wdata[15:0] & mask[15:0]),32'd0} : 0;
-    wire collect = got_rx && (polling || req[1:0] == 0);
+    wire collect = got_rx && op == 0;
     for (genvar p=0;p<PORTS;p=p+1) begin : g_flags
         for (genvar b=0;b<6;b=b+1) begin : g_byte
             wire set_event = collect && slot == p && rx_address == 8+b;
@@ -338,24 +337,27 @@ module osfp_group #(
             end
         end
     end
-    wire [31:0] meta_word = {host_ctx.published,14'd0,host_ctx.published_len,host_ctx.published_start};
+    wire [31:0] meta_word = {published[host_port],14'd0,pub[16:0]};
     always_comb begin
         rdata = 0;
         case (region)
             CACHE,BUFFER: rdata = buffer_data;
-            SEQ_ALIAS: rdata = host_ctx.generation;
+            SEQ_ALIAS: rdata = generation;
             META_ALIAS: rdata = meta_word;
             CSR: case (addr)
                 8'h00: rdata = cfg_word;
                 8'h04: rdata = meta_word;
-                8'h08: rdata = host_ctx.generation;
+                8'h08: rdata = generation;
                 8'h0c: rdata = {host_ctx.failures,3'b0,bad_cfg[host_port],host_ctx.poll_error};
                 8'h10: rdata = desc_word;
-                8'h18: rdata = {24'b0,host_ctx.fg_error,(host_ctx.state==POLLING),rejected[host_port],
+                8'h18: rdata = {24'b0,(outstanding ? 4'b0 : host_ctx.last_error),
+                                 outstanding && shadow_request[host_port],rejected[host_port],
                                  submitted[host_port] && !outstanding,outstanding};
                 8'h1c: rdata = {16'(FG_BYTES),16'(CACHE_BYTES)};
                 8'h20: rdata = sticky[host_port][31:0];
                 8'h24: rdata = {16'd0,sticky[host_port][47:32]};
+                8'h28: rdata = scratch[31:0];
+                8'h2c: rdata = scratch[63:32];
                 default: rdata = 0;
             endcase
             default: rdata = 0;

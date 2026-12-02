@@ -1,11 +1,11 @@
 # 主機端存取
 
-讀取 64 個模組的監測資料時，DMA 可直接搬移 FPGA 的 polling cache。PicoRV32 設定 polling 範圍，服務單次讀寫命令，並定期將觀測值讀回。cache 和 foreground staging 都是小端序。以下是 **DMA descriptor 的 FPGA local byte address**，系統記憶體端的 DMA 位址由作業系統驅動程式配置。
+讀取 64 個模組的監測資料時，DMA 可直接搬移 FPGA 的 polling cache。PicoRV32 firmware 管理各埠的 polling 範圍與執行進度，向 I²C 硬體下達每段傳輸命令，並在整段資料成功收齊後發佈該埠的新 cache generation。UART 與 PCIe mailbox 的前景讀寫命令都由 firmware 處理。cache 和 foreground staging 都是小端序。以下是 **DMA descriptor 的 FPGA local byte address**，系統記憶體端的 DMA 位址由作業系統驅動程式配置。
 
 | FPGA local address | 大小 | 用途 |
 | --- | --- | --- |
 | `0x04000 + port*256` | 每埠最多 128 bytes | 單次命令的寫入資料或讀出結果，容量見該埠 IDENT |
-| `0x08000 + port*64` | 每埠 64 bytes | 控制與狀態，通常經由 firmware 設定 |
+| `0x08000 + port*64` | 每埠 64 bytes | DMA 可讀取控制與狀態。此區的命令、旗標清除與 cache 發佈由 PicoRV32 寫入 |
 | `0xa000 + port*128` | 每埠 128 bytes | 最新成功發佈的 polling 資料，byte 0 對應 META.start |
 | `0x9000 + port*4` | 每埠 4 bytes | 成功發佈一次後遞增的 generation，u32 |
 | `0x9100 + port*4` | 每埠 4 bytes | META 的 bit 31 表示有效，bits 16..8 是長度，bits 7..0 是 CMIS 起始位址 |
@@ -38,7 +38,7 @@ python3 host/dma_demo.py --help
 
 ## 一致性與吞吐量
 
-`Client.snapshot()` 依序搬移 generation 表、cache、META 表及第二份 generation 表。只有 META 有效且前後 generation 相等，才接受該埠資料。其餘埠按連續區間重試，超過上限會列出未能取得樣本的埠。這提供每一埠個別一致的資料，多埠發佈時間可以不同。若有缺席的模組，呼叫 `snapshot(ports=[...])` 選擇要監測的埠。前後兩次讀取間隔應短於 generation 完整迴繞的時間。裝置重設後須重新開始讀取。模組移除、存取失敗或 polling 暫停後，cache 可能保留最後一次成功的資料；比較 generation 是否持續遞增並讀取該埠 CSR +0x0c 的最近錯誤與失敗次數，可偵測陳舊資料。
+`Client.snapshot()` 依序搬移 generation 表、cache、META 表及第二份 generation 表。只有 META 有效且前後 generation 相等，才接受該埠資料。其餘埠按連續區間重試，超過上限會列出未能取得樣本的埠。這提供每一埠個別一致的資料，多埠發佈時間可以不同。poll 命令成功表示 firmware 已接受新的範圍。要確認收到新範圍的第一筆資料，可在下命令前記下目標埠的 generation，然後讀到新的 generation，並核對 start 與資料長度。若有缺席的模組，呼叫 `snapshot(ports=[...])` 選擇要監測的埠。前後兩次讀取間隔應短於 generation 完整迴繞的時間。裝置重設後須重新開始讀取。模組移除、存取失敗或 polling 暫停後，cache 可能保留最後一次成功的資料；比較 generation 是否持續遞增並讀取該埠 CSR +0x0c 的最近錯誤與失敗次數，可偵測陳舊資料。
 
 所有埠輪詢 128 bytes 時，一輪成功的快取讀取搬移 8,192 bytes 的資料與 768 bytes 的 metadata，共 8,960 bytes。以 125 MHz、32-bit local AXI 而言，理想的單向資料週期上限是 500 MB/s；8,960 bytes 的資料週期最少約 17.9 µs。這個計算未計入 AXI 地址/回應、PCIe 封包、CPU 仲裁、DMA 排程及驅動成本。實際 PCIe 吞吐量需上板量測。若要提高批次效率，可重用已鎖頁的主機緩衝區，將多個 descriptor 排入同一個 submission，於需要採用資料/作出重試決策時等待完成。獨立埠可同時進行 I²C 傳輸。模組資料更新率取決於 I²C 時脈、交易分段、模組 hold-off 與 foreground 存取頻率。
 
@@ -48,7 +48,7 @@ python3 host/dma_demo.py --help
 
 每個 slot 中各欄皆為 u32。相對位置 +0 為 request sequence，+4 為 acknowledgement sequence，+8 為 op，+12 為 offset，+16 為長度，+20 為結果。op 0 是 indexed read，1 是 indexed write，2 是 current-address read，3 設定並啟用 polling，4 暫停並等待該埠 polling 結束。op 6 讀取 FPGA 累積的 CMIS lower bytes 8..13 旗標，op 7 清除指定的旗標位元（write-one-to-clear）；這兩項操作使用相同 staging 且不占用 I²C。命令列以 `clear-flags PORT OFFSET HEXMASK` 表示。結果碼 0 是成功，1 為參數錯誤，2 為忙碌，0x10 OR I²C 錯誤碼表示交易失敗。
 
-`Client.commands({port: Command(...), ...})` 可同批提交多埠操作。範例先查閱全部 slot 是否閒置，依序寫入該埠 staging、從 slot 起點送出 20-byte 參數描述（保留舊 req、ack 及新的 op、offset、len），最後才從相同的 32-byte 對齊起點寫新的 4-byte request sequence。收回所有埠的結果前，firmware 可在其他埠還在傳輸時處理已完成的埠。host 看到 ack 匹配後才讀結果。程式不會因逾時而自動重送寫入。若傳輸中斷，應讀回各 slot 的 req/ack、結果和模組狀態來判斷哪些已完成。若 host、另一行程或 UART 共用同一埠，應在應用程式層協調獨佔其 staging 和命令到結果取回為止。
+`Client.commands({port: Command(...), ...})` 可同批提交多埠操作。範例先查閱全部 slot 是否閒置，依序寫入該埠 staging、從 slot 起點送出 20-byte 參數描述（保留舊 req、ack 及新的 op、offset、len），最後才從相同的 32-byte 對齊起點寫新的 4-byte request sequence。收回所有埠的結果前，firmware 可在其他埠還在傳輸時處理已完成的埠。host 看到 ack 匹配後才讀結果。程式不會因逾時而自動重送寫入。若傳輸中斷，應讀回各 slot 的 req/ack、結果和模組狀態來判斷哪些已完成。背景 polling 使用獨立的 shadow cache，此時 host 可以準備 staging。前景實體交易使用該埠 staging 期間，RTL 會遮蔽該 staging 的讀寫。UART 與 PCIe 使用不同埠時可並行。UART 交易使用每組獨立的 8-byte scratch，其讀寫及旗標命令可在同一埠的一筆 DMA 準備前後交錯，已暫存的 DMA 寫入內容及可取回的 DMA 讀取結果會保留。同一埠的實體交易仍由 firmware 序列化，命令可能回報 BUSY。多個 PCIe 提交者須從寫入 staging 前協調該埠所有權，直到確認命令完成並取回 payload 後才交接。涉及跨命令的 current-address pointer 或上下頁選擇時，所有提交者（含 UART）仍須協調其模組狀態。
 
 ```python
 from dma_demo import Client, Command

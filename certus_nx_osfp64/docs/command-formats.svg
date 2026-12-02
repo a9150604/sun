@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1050" viewBox="0 0 1240 1050" role="img" aria-labelledby="t d" xml:lang="zh-Hant">
+<title id="t">OSFP 命令格式</title><desc id="d">PCIe 每埠的命令信箱、UART 的 request 和 response、PicoRV32 的單次 master descriptor 及快照發佈格式。</desc>
+<style>text{font-family:"Noto Sans CJK TC","Microsoft JhengHei",sans-serif;fill:#19364c}.h{font-size:32px;font-weight:bold}.part{font-size:22px;font-weight:bold}.row{font-size:17px;font-weight:bold}.caption{font-size:16px;fill:#334f63}.field{font-size:17px;font-weight:bold}.unit{font-size:14px;fill:#334f63}</style>
+<rect width="1240" height="1050" fill="#fff"/>
+<text x="42" y="53" class="h" text-anchor="start">OSFP 命令格式</text>
+<text x="42" y="84" class="caption" text-anchor="start">主機指定邏輯操作與長度；PicoRV32 產生執行該操作所需的每筆 I²C 交易。</text>
+<line x1="42" y1="108" x2="1198" y2="108" stroke="#c5cfd6"/>
+<text x="42" y="150" class="part" text-anchor="start">PCIe   主機 CPU ↔ PicoRV32</text>
+<text x="1198" y="150" class="caption" text-anchor="end">每埠 32 bytes  ·  little-endian</text>
+<text x="42" y="181" class="caption" text-anchor="start">DMA local 位址 0xC000 + 32 × port，欄位下方為 slot 內的 byte offset。</text>
+<rect x="42" y="199" width="144" height="59" fill="#deefeb" stroke="#718595"/>
+<text x="114.0" y="223" class="field" text-anchor="middle">req</text>
+<text x="114.0" y="246" class="unit" text-anchor="middle">+0x00</text>
+<rect x="186" y="199" width="144" height="59" fill="#deefeb" stroke="#718595"/>
+<text x="258.0" y="223" class="field" text-anchor="middle">ack</text>
+<text x="258.0" y="246" class="unit" text-anchor="middle">+0x04</text>
+<rect x="330" y="199" width="144" height="59" fill="#deefeb" stroke="#718595"/>
+<text x="402.0" y="223" class="field" text-anchor="middle">opcode</text>
+<text x="402.0" y="246" class="unit" text-anchor="middle">+0x08</text>
+<rect x="474" y="199" width="144" height="59" fill="#deefeb" stroke="#718595"/>
+<text x="546.0" y="223" class="field" text-anchor="middle">offset</text>
+<text x="546.0" y="246" class="unit" text-anchor="middle">+0x0C</text>
+<rect x="618" y="199" width="144" height="59" fill="#deefeb" stroke="#718595"/>
+<text x="690.0" y="223" class="field" text-anchor="middle">length</text>
+<text x="690.0" y="246" class="unit" text-anchor="middle">+0x10</text>
+<rect x="762" y="199" width="144" height="59" fill="#deefeb" stroke="#718595"/>
+<text x="834.0" y="223" class="field" text-anchor="middle">status</text>
+<text x="834.0" y="246" class="unit" text-anchor="middle">+0x14</text>
+<rect x="906" y="199" width="292" height="59" fill="#deefeb" stroke="#718595"/>
+<text x="1052.0" y="223" class="field" text-anchor="middle">保留</text>
+<text x="1052.0" y="246" class="unit" text-anchor="middle">+0x18 ～ +0x1F</text>
+<text x="42" y="286" class="caption" text-anchor="start">寫入時先填 staging 與參數，最後更新 req。PicoRV32 先回填 status，再寫 ack；讀取成功後 DMA 取回 staging。</text>
+<line x1="42" y1="312" x2="1198" y2="312" stroke="#c5cfd6"/>
+<text x="42" y="353" class="part" text-anchor="start">UART   測試端 ↔ PicoRV32</text>
+<text x="1198" y="353" class="caption" text-anchor="end">預設 115200 baud  ·  8N1</text>
+<text x="42" y="384" class="row" text-anchor="start">請求  RX → PicoRV32</text>
+<rect x="42" y="399" width="111" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="97.5" y="423" class="field" text-anchor="middle">0xA5</text>
+<text x="97.5" y="446" class="unit" text-anchor="middle">1 byte</text>
+<rect x="153" y="399" width="151" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="228.5" y="423" class="field" text-anchor="middle">opcode</text>
+<text x="228.5" y="446" class="unit" text-anchor="middle">1 byte</text>
+<rect x="304" y="399" width="125" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="366.5" y="423" class="field" text-anchor="middle">port</text>
+<text x="366.5" y="446" class="unit" text-anchor="middle">0 ～ 63</text>
+<rect x="429" y="399" width="137" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="497.5" y="423" class="field" text-anchor="middle">offset</text>
+<text x="497.5" y="446" class="unit" text-anchor="middle">1 byte</text>
+<rect x="566" y="399" width="142" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="637.0" y="423" class="field" text-anchor="middle">length</text>
+<text x="637.0" y="446" class="unit" text-anchor="middle">1 byte</text>
+<rect x="708" y="399" width="342" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="879.0" y="423" class="field" text-anchor="middle">payload</text>
+<text x="879.0" y="446" class="unit" text-anchor="middle">僅 op 1、7 帶 length bytes</text>
+<rect x="1050" y="399" width="148" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="1124.0" y="423" class="field" text-anchor="middle">CRC-8</text>
+<text x="1124.0" y="446" class="unit" text-anchor="middle">1 byte</text>
+<text x="42" y="488" class="row" text-anchor="start">回覆  PicoRV32 → TX</text>
+<rect x="42" y="502" width="138" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="111.0" y="526" class="field" text-anchor="middle">0x5A</text>
+<text x="111.0" y="549" class="unit" text-anchor="middle">1 byte</text>
+<rect x="180" y="502" width="174" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="267.0" y="526" class="field" text-anchor="middle">status</text>
+<text x="267.0" y="549" class="unit" text-anchor="middle">1 byte</text>
+<rect x="354" y="502" width="184" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="446.0" y="526" class="field" text-anchor="middle">N</text>
+<text x="446.0" y="549" class="unit" text-anchor="middle">回傳 byte 數</text>
+<rect x="538" y="502" width="469" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="772.5" y="526" class="field" text-anchor="middle">data</text>
+<text x="772.5" y="549" class="unit" text-anchor="middle">N bytes，錯誤回覆 N = 0</text>
+<rect x="1007" y="502" width="191" height="59" fill="#efeaf8" stroke="#718595"/>
+<text x="1102.5" y="526" class="field" text-anchor="middle">CRC-8</text>
+<text x="1102.5" y="549" class="unit" text-anchor="middle">1 byte</text>
+<text x="42" y="589" class="caption" text-anchor="start">CRC 從 opcode 或 status 算至資料尾端。poly 0x07，init 0，MSB-first，無反射，xorout 0。</text>
+<line x1="42" y1="615" x2="1198" y2="615" stroke="#c5cfd6"/>
+<text x="42" y="655" class="part" text-anchor="start">Master MMIO   PicoRV32 → 選定的 I²C master</text>
+<text x="1198" y="655" class="caption" text-anchor="end">基址 = 0x02008000 + 64 × port</text>
+<text x="42" y="686" class="caption" text-anchor="start">DESC  +0x10，32 bits，由高位到低位。填好後寫 CMD +0x14 = 1，啟動一次 1–8 bytes 的交易。</text>
+<rect x="42" y="702" width="228" height="59" fill="#e3ecf3" stroke="#718595"/>
+<text x="156.0" y="726" class="field" text-anchor="middle">cursor</text>
+<text x="156.0" y="749" class="unit" text-anchor="middle">31:24</text>
+<rect x="270" y="702" width="185" height="59" fill="#e3ecf3" stroke="#718595"/>
+<text x="362.5" y="726" class="field" text-anchor="middle">byte count</text>
+<text x="362.5" y="749" class="unit" text-anchor="middle">23:16</text>
+<rect x="455" y="702" width="181" height="59" fill="#e3ecf3" stroke="#718595"/>
+<text x="545.5" y="726" class="field" text-anchor="middle">CMIS offset</text>
+<text x="545.5" y="749" class="unit" text-anchor="middle">15:8</text>
+<rect x="636" y="702" width="113" height="59" fill="#e3ecf3" stroke="#718595"/>
+<text x="692.5" y="726" class="field" text-anchor="middle">保留</text>
+<text x="692.5" y="749" class="unit" text-anchor="middle">7:4</text>
+<rect x="749" y="702" width="140" height="59" fill="#e3ecf3" stroke="#718595"/>
+<text x="819.0" y="726" class="field" text-anchor="middle">UART</text>
+<text x="819.0" y="749" class="unit" text-anchor="middle">bit 3</text>
+<rect x="889" y="702" width="155" height="59" fill="#e3ecf3" stroke="#718595"/>
+<text x="966.5" y="726" class="field" text-anchor="middle">shadow</text>
+<text x="966.5" y="749" class="unit" text-anchor="middle">bit 2</text>
+<rect x="1044" y="702" width="154" height="59" fill="#e3ecf3" stroke="#718595"/>
+<text x="1121.0" y="726" class="field" text-anchor="middle">op</text>
+<text x="1121.0" y="749" class="unit" text-anchor="middle">1:0</text>
+<text x="42" y="789" class="caption" text-anchor="start">bits 3:2 = 00 用 DMA staging，01 用未發佈快取（限 indexed read），10 用 UART scratch（cursor = 0）。</text>
+<text x="42" y="815" class="caption" text-anchor="start">op = 0 指定位址讀取，1 指定位址寫入，2 current-address read。CPU 讀 FG_STAT +0x18 判定完成或錯誤。</text>
+<line x1="42" y1="841" x2="1198" y2="841" stroke="#c5cfd6"/>
+<text x="42" y="881" class="part" text-anchor="start">Polling 範圍與發佈   PicoRV32 → 快取</text>
+<rect x="42" y="902" width="170" height="59" fill="#fff2db" stroke="#718595"/>
+<text x="127.0" y="926" class="field" text-anchor="middle">enable / valid</text>
+<text x="127.0" y="949" class="unit" text-anchor="middle">bit 31</text>
+<rect x="212" y="902" width="305" height="59" fill="#fff2db" stroke="#718595"/>
+<text x="364.5" y="926" class="field" text-anchor="middle">保留</text>
+<text x="364.5" y="949" class="unit" text-anchor="middle">30:17</text>
+<rect x="517" y="902" width="340" height="59" fill="#fff2db" stroke="#718595"/>
+<text x="687.0" y="926" class="field" text-anchor="middle">length</text>
+<text x="687.0" y="949" class="unit" text-anchor="middle">16:8</text>
+<rect x="857" y="902" width="341" height="59" fill="#fff2db" stroke="#718595"/>
+<text x="1027.5" y="926" class="field" text-anchor="middle">start</text>
+<text x="1027.5" y="949" class="unit" text-anchor="middle">7:0</text>
+<text x="42" y="993" class="caption" text-anchor="start">POLL_CFG +0x00 記錄範圍。各段成功後，CPU 以 valid = 1 寫 META +0x04；發佈成功時切換 bank 並遞增 SEQ。</text>
+</svg>

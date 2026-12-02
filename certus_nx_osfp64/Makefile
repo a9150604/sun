@@ -1,7 +1,7 @@
 SHELL := /bin/sh
 BUILD := sim/build
 CORE := third_party/picorv32.v rtl/osfp_uart.sv rtl/osfp_i2c.sv rtl/osfp_buffers.sv rtl/osfp_bank.sv rtl/osfp_soc.sv rtl/osfp_dma_target.sv
-SOC_TESTS := tb_osfp_soc tb_fw_slots tb_dma_soc
+SOC_TESTS := tb_osfp_soc tb_fw_slots tb_dma_soc tb_host_control tb_fw_64
 
 .PHONY: test test-i2c test-soc test-dma test-host firmware
 test: test-i2c test-soc test-dma test-host

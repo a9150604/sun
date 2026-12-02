@@ -61,7 +61,14 @@ module osfp_soc #(
 
     // Round-robin only on contention. Back-to-back host bank words can
     // complete on successive clocks while the CPU executes from local RAM.
-    wire host_bank = host_valid && !host_addr[20];
+    // The native DMA port can read the bank and fill foreground payloads.
+    // Commands and cache publication are CPU writes only. Keep this check at
+    // the arbiter as well as the AXI decoder so other bus masters using the
+    // native interface cannot bypass firmware by issuing CSR writes.
+    wire host_staging = host_addr[19:14] == 6'd1;
+    wire host_uart_scratch = host_addr[19:12] == 8'h08 && host_addr[5:3] == 3'b101;
+    wire host_bank = host_valid && !host_addr[20] && !host_uart_scratch &&
+                     (!host_write || host_staging);
     wire cpu_bank = cv && bank_sel;
     reg last_bank_host, bank_stalled, held_bank_host;
     // A synchronous cache miss can require an extra cycle. Do not switch

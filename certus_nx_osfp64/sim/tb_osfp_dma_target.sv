@@ -121,7 +121,17 @@ module tb_osfp_dma_target;
         read_burst('h121fc,2,3,0);        // end of compact metadata
         arburst=0; read_burst('h4000,1,2,0); arburst=1;
         arsize=1; read_burst('h4000,1,2,0); arsize=2;
-        write_addr('h8000,0); send_word(-1,15,1); check_b(3); // CPU-owned commands
+        // Native and compact aliases of the CPU-owned control/cache aperture.
+        // Check that every denied write is consumed locally without a bus beat.
+        write_addr('h8000,0); send_word(-1,15,1); check_b(3);
+        write_addr('h8014,0); send_word(1,15,1); check_b(3);
+        write_addr('h8004,0); send_word('h80000800,15,1); check_b(3);
+        write_addr('h0000,0); send_word(-1,15,1); check_b(3);
+        write_addr('ha000,0); send_word(-1,15,1); check_b(3);
+        write_addr('h10000,0); send_word(-1,15,1); check_b(3);
+        write_addr('h9000,0); send_word(-1,15,1); check_b(3);
+        write_addr('h9100,0); send_word(-1,15,1); check_b(3);
+        write_addr('h12100,0); send_word(-1,15,1); check_b(3);
         write_addr('h4000,2,1);
         send_word(0,15,0); send_word(0,15,0); send_word(0,15,1); check_b(2);
         if(writes!=before_wr || reads!=before_rd+3) $fatal(1,"illegal transaction reached RAM");

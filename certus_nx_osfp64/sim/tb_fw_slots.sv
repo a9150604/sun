@@ -10,7 +10,7 @@ module tb_fw_slots;
     wire trap, ready;
     wire [31:0] rdata;
     always #5 clk=~clk;
-    osfp_soc #(.PORTS(2), .CACHE_BYTES(8), .CLK_HZ(200000), .BAUD(9600),
+    osfp_soc #(.PORTS(2), .CACHE_BYTES(16), .CLK_HZ(200000), .BAUD(9600),
                .I2C_HZ(10000)) dut (
         .clk(clk), .rst(rst), .uart_rx(1'b1), .uart_tx(), .cpu_trap(trap),
         .scl(scl), .sda(sda), .host_valid(valid), .host_write(write_op),
@@ -61,7 +61,23 @@ module tb_fw_slots;
         waitword('h100004+p*32,seq);
         check('h100014+p*32,status);
     endtask
-    integer starts_before;
+    // Count actual accepted CMD writes made by the executing PicoRV32.
+    // Every foreground segment and any retry must carry its own authorization.
+    integer cpu_cmd0=0, cpu_cmd1=0, previous0, previous1, initial_writes;
+    always @(posedge clk) begin
+        if (!rst && dut.cv && dut.cr && dut.cs[0] && dut.cw[0]) begin
+            if (dut.ca == 32'h02008014) cpu_cmd0 <= cpu_cmd0 + 1;
+            if (dut.ca == 32'h02008054) cpu_cmd1 <= cpu_cmd1 + 1;
+        end
+    end
+    integer starts_before, cpu_cycles=0, busy_since, shadow_starts=0;
+    reg [31:0] previous_gen, poll_status;
+    always @(posedge clk) begin
+        cpu_cycles <= cpu_cycles + 1;
+        if (dut.cv && dut.cr && dut.cs==4'hf && dut.ca==32'h02008010 &&
+            dut.cw[2] && dut.cw[31:24]==0 && dut.cw[15:8]=='h40)
+            shadow_starts <= shadow_starts+1;
+    end
     initial begin
         repeat(8) @(negedge clk);
         rst=0;
@@ -73,20 +89,24 @@ module tb_fw_slots;
 
         // 24 bytes on each bus force three physical reads. Observe true overlap.
         setup_job(0,0,'h20,24); setup_job(1,0,'h30,24);
+        previous0=cpu_cmd0; previous1=cpu_cmd1;
         measure=1;
         submit(0,2); submit(1,2);
         completion(0,2,0); completion(1,2,0);
         measure=0;
+        if (cpu_cmd0-previous0 != 3 || cpu_cmd1-previous1 != 3)
+            $fatal(1,"24-byte read must receive three CPU commands per port");
         if(!overlap) $fatal(1,"independent slots serialized on I2C");
         check('h4000,32'h23222120); check('h4014,32'h37363534);
         check('h4100,32'h30313233); check('h4114,32'h44454647);
         $display("PASS two PicoRV32 mailbox jobs overlap on separate physical buses");
 
         // The bank stays paused while current-address reads follow each pointer.
-        setup_job(0,2,0,4); setup_job(1,2,0,4);
+        setup_job(0,2,0,12); setup_job(1,2,0,12);
         submit(0,3); submit(1,3);
         completion(0,3,0); completion(1,3,0);
         check('h4000,32'h3b3a3938); check('h4100,32'h48494a4b);
+        check('h4008,32'h43424140); check('h4108,32'h50515253);
 
         // One absent module cannot prevent completion on another bus.
         present[0]=0;
@@ -97,7 +117,7 @@ module tb_fw_slots;
         present[0]=1;
         setup_job(0,0,127,2); submit(0,5); completion(0,5,1);
         setup_job(0,0,'h40,1); submit(0,6); completion(0,6,0);
-        setup_job(1,3,0,9); submit(1,5); completion(1,5,1);
+        setup_job(1,3,0,17); submit(1,5); completion(1,5,1);
         check('h8040,32'h80000450);
         $display("PASS current-address continuity, asymmetric NACK, range errors and recovery");
         // A physical read collects bytes 8..13 and clears them at the target.
@@ -113,6 +133,75 @@ module tb_fw_slots;
         setup_job(0,7,13,2); submit(0,11); completion(0,11,1);
         if(t0.starts != starts_before) $fatal(1,"flag operations touched the physical bus");
         $display("PASS sticky flag read, masked clear across CSR boundary, invalid range");
+
+        // An address NACK on the second piece may be retried. A data NACK
+        // after a target has accepted a byte must finish with an error.
+        store('h4000,'h44434241); store('h4004,'h48474645); store('h4008,'h4c4b4a49);
+        setup_job(0,1,'h50,12); initial_writes=t0.write_bytes; previous0=cpu_cmd0;
+        fork
+            begin wait(t0.write_bytes==initial_writes+8); t0.nack_addresses=1; end
+            begin submit(0,12); completion(0,12,0); end
+        join
+        if(cpu_cmd0-previous0!=3 || t0.write_bytes!=initial_writes+12)
+            $fatal(1,"incorrect address retry or duplicated write");
+        setup_job(0,0,'h50,12); submit(0,13); completion(0,13,0);
+        check('h4000,'h44434241); check('h4004,'h48474645); check('h4008,'h4c4b4a49);
+
+        setup_job(0,1,'h60,12); initial_writes=t0.write_bytes; previous0=cpu_cmd0;
+        fork
+            begin wait(t0.write_bytes==initial_writes+8); t0.nack_write_byte=1; end
+            begin submit(0,14); completion(0,14,'h11); end
+        join
+        t0.nack_write_byte=-1;
+        if(cpu_cmd0-previous0!=2 || t0.write_bytes!=initial_writes+9)
+            $fatal(1,"data NACK replayed a write");
+        $display("PASS firmware issued each segment, retried address NACK, preserved partial-write error");
+        // A target that remains internally busy must not monopolize the CPU.
+        setup_job(0,1,'h70,12); initial_writes=t0.write_bytes;
+        fork
+            begin
+                wait(t0.write_bytes==initial_writes+8);
+                busy_since=cpu_cycles;
+                t0.nack_addresses=10000;
+                setup_job(1,0,'h30,4); submit(1,6); completion(1,6,0);
+            end
+            begin submit(0,15); end
+        join
+        completion(0,15,'h11);
+        if(cpu_cycles-busy_since < 16000 || cpu_cycles-busy_since > 35000 ||
+           t0.write_bytes!=initial_writes+8)
+            $fatal(1,"write holdoff deadline or partial side effect violated");
+        t0.nack_addresses=0;
+        $display("PASS busy-write retry deadline and independent port service");
+
+        // Seed a 4-byte publication, then request a distinct 16-byte scan.
+        setup_job(0,3,'h20,4); submit(0,16); completion(0,16,0);
+        waitword('h12100,32'h80000420);
+        setup_job(0,4,0,0); submit(0,17); completion(0,17,0);
+        access(0,'h12000,0,previous_gen);
+        setup_job(0,3,'h40,16); submit(0,18); completion(0,18,0);
+        wait(t0.active && t0.ptr=='h40 && t0.state==t0.RD_DATA);
+        setup_job(0,0,'h30,4); submit(0,19); completion(0,19,0);
+        check('h12100,32'h80000420); check('h12000,previous_gen);
+        check('h10000,32'h23222120); check('h4000,32'h33323130);
+        waitword('h12100,32'h80001040);
+        if(shadow_starts < 2) $fatal(1,"interrupted scan continued from stale prefix");
+
+        // Inject a failure after the first 8-byte shadow transfer on a new
+        // range. Keep the previous image, then replace the failed policy.
+        setup_job(0,4,0,0); submit(0,20); completion(0,20,0);
+        access(0,'h12000,0,previous_gen);
+        setup_job(0,3,'h60,16); submit(0,21); completion(0,21,0);
+        wait(t0.active && t0.ptr=='h67 && t0.state==t0.RD_DATA);
+        t0.nack_addresses=1000;
+        do access(0,'h800c,0,poll_status); while(poll_status[3:0]!==1);
+        check('h12100,32'h80001040); check('h12000,previous_gen);
+        check('h10000,32'h43424140);
+        setup_job(0,3,'h28,12); submit(0,22); completion(0,22,0);
+        t0.nack_addresses=0;
+        waitword('h12100,32'h80000c28);
+        check('h10000,32'h2b2a2928); check('h10008,32'h33323130);
+        $display("PASS interrupted/failed shadows retain prior generation; firmware restarts and publishes new range");
         $finish;
     end
 endmodule

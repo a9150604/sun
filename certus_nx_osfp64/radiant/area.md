@@ -1,13 +1,13 @@
 # 64 埠資源估算
 
-以下是 Yosys 0.52、`synth_nexus -family lfd2nx`、保留階層的 technology mapping 結果。SoC 使用 125 MHz 時脈參數、64 個埠、每埠 128 bytes 的雙緩衝 polling cache、128 bytes foreground staging，以及專案中的 PicoRV32 firmware。125 MHz 在此用於計算計數器與 UART/I²C 除頻；實際時脈裕量須以 Radiant 的 post-route timing report 確認。
+以下是 Yosys 0.52、`synth_nexus -family lfd2nx`、保留階層的 technology mapping 結果。SoC 使用 125 MHz 時脈參數、64 個埠、每埠 128 bytes 的雙緩衝 polling cache、128 bytes foreground staging，每組一份獨立的 8-byte UART scratch，以及隨專案附上的 PicoRV32 firmware（SHA-256 開頭 `d5336dd225be`）。125 MHz 在此用於計算計數器與 UART/I²C 除頻；實際時脈裕量須以 Radiant 的 post-route timing report 確認。
 
 | 已合成的設計 | LUT4 | WIDEFN9 | CCU2 | DPR16X4 | 各型 PFU FF 合計 | 18 Kbit EBR |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| osfp_soc | 22,578 | 3,063 | 1,350 | 784 | 8,816 | 41 |
+| osfp_soc | 24,099 | 4,826 | 1,006 | 640 | 8,944 | 41 |
 | osfp_dma_target | 245 | 34 | 89 | 20 | 89 | 0 |
 
-各欄為不同的映射 primitive。一個 WIDEFN9、CCU2 或 DPR16X4 可使用多個實體 LUT 位置，最後的 packing 依工具與實作而定。可在 hierarchy report 核對八個 `osfp_group`，每一組含八個獨立 I²C 狀態與一組共享 RAM。每一組 cache 佔一個 PDPSC16K，每一組 staging 佔兩個 DP16K，總計為 24 個 EBR。每組的八條 I²C bus context 在 125 MHz 的設定下有 91 bits × 8，Yosys 對該組的 engine 本身映射出 23 個 DPR16X4。快取與序號讀取使用主機端 DMA 資料路徑，不需逐字經 PicoRV32 轉送。
+各欄為不同的映射 primitive。一個 WIDEFN9、CCU2 或 DPR16X4 可使用多個實體 LUT 位置，最後的 packing 依工具與實作而定。可在 hierarchy report 核對八個 `osfp_group`，每一組含八個獨立 I²C 狀態與一組共享 RAM。每一組 cache 佔一個 PDPSC16K，每一組 staging 佔兩個 DP16K，總計為 24 個 EBR。每組的八條 I²C bus context 在 125 MHz 的設定下有 64 bits × 8，Yosys 對該組的 engine 本身映射出 16 個 DPR16X4。快取與序號讀取使用主機端 DMA 資料路徑，不需逐字經 PicoRV32 轉送。
 
 LFD2NX-65 的 65K logic cells 對應 54,166 LUT4，另有 432 Kbits distributed RAM、2,304 Kbits EBR（128 塊）、1,024 Kbits LRAM。BG484 的 package 表列 371 個可用 I/O 與一條 PCIe lane。 [Lattice 產品選型指南](https://www.latticesemi.com/view_document?document_id=9) · [Certus-NX Family Data Sheet，裝置選型表](https://www.latticesemi.com/api/document/download?id=52890)
 
@@ -37,7 +37,7 @@ yosys -l /tmp/osfp-dma-map.log -p '
 
 | LUT4 | WIDEFN9 | CCU2 | DPR16X4 | INV | PFU FF | EBR |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 15,673 | 5,814 | 1,531 | 804 | 6,436 | 8,782 | 41 |
+| 17,677 | 6,631 | 1,187 | 660 | 6,628 | 8,910 | 41 |
 
 EBR 細分為 16 個 DP16K 與 25 個 PDPSC16K。此表和上面的保留階層結果使用不同的邏輯最佳化邊界。PCIe IP 內部、實際 I/O placement、時脈路由與佈線後 Fmax 需由完整的 Radiant 流程取得。
 

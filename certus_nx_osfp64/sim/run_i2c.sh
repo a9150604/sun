@@ -1,5 +1,5 @@
 #!/bin/sh
-# Icarus Verilog 12+. Each executable includes the pin-level target and no vendor IP.
+# Icarus Verilog 12+. CPU control is driven by an MMIO BFM in the bank tests.
 set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
@@ -7,6 +7,7 @@ trap 'rm -rf "$out"' EXIT
 run() {
     top=$1
     shift
+    echo "Running $top $*"
     if ! iverilog -g2012 -s "$top" "$@" -o "$out/test.vvp" \
            rtl/osfp_i2c.sv rtl/osfp_buffers.sv rtl/osfp_bank.sv sim/cmis_target.sv "sim/$top.sv" \
            2>"$out/compile.log"; then

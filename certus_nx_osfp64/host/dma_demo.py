@@ -63,6 +63,8 @@ class Command:
     def validate(self):
         if self.op not in (0, 1, 2, 3, 4, 6, 7) or not 0 <= self.offset <= 255:
             raise ValueError("invalid operation or offset")
+        if self.op in (2, 4) and self.offset != 0:
+            raise ValueError("current read and poll pause require offset zero")
         if self.op == 4:
             if self.length != 0:
                 raise ValueError("pause requires length zero")
