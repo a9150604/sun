@@ -1,0 +1,6 @@
+__pycache__/
+firmware/build/
+sim/build/
+radiant/build/
+*.vcd
+*.vvp
