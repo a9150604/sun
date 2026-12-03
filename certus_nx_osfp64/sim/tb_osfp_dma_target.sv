@@ -1,6 +1,7 @@
 `timescale 1ns/1ps
 // AXI4 manager BFM plus a stalled local RAM. Only the open RTL adapter is DUT.
 module tb_osfp_dma_target;
+    bit test_passed = 0;
     reg clk=0,rst=1;
     always #5 clk=!clk;
     reg [2:0] awid=5, arid=3, awsize=2, arsize=2;
@@ -146,6 +147,7 @@ module tb_osfp_dma_target;
         rst=0; force_stall=0;
         read_burst('h4200,1,0,0);
         $display("PASS DMA AXI target: overlap, stalls, 256 beats, 1 word/clock, address guards, reset");
+        test_passed = 1;
         $finish;
     end
 endmodule

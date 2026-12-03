@@ -1,6 +1,7 @@
 __pycache__/
 firmware/build/
 sim/build/
+/transcript
 radiant/build/
 *.vcd
 *.vvp

@@ -1,6 +1,7 @@
 `timescale 1ns/1ps
 // Run the shipped firmware on PicoRV32. Drive only the host bus, UART and I2C pins.
 module tb_osfp_soc;
+    bit test_passed = 0;
     reg clk=0, rst=1, rx=1;
     always #1250 clk=~clk;
     tri1 [1:0] scl,sda;
@@ -166,6 +167,8 @@ module tb_osfp_soc;
         $display("PASS UART write/read/current, pause, firmware poll reconfiguration and cache read");
         @(negedge clk); rst=1; repeat(4) @(negedge clk); rst=0;
         access(0,'h100ffc,0,v); if(v!==0) $fatal(1,"stale READY after warm reset");
-        $display("PASS SoC warm reset"); $finish;
+        $display("PASS SoC warm reset");
+        test_passed = 1;
+        $finish;
     end
 endmodule

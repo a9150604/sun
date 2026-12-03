@@ -3,6 +3,7 @@
 // directly to it without the AXI target. Only a real CPU write may launch
 // an I2C operation or publish a cache image.
 module tb_host_control;
+    bit test_passed = 0;
     logic clk=0, rst=1;
     always #5 clk=~clk;
     tri1 [1:0] scl,sda;
@@ -60,6 +61,7 @@ module tb_host_control;
         access(0,'h103f00,0,r); if(r!==32'h2c002100) $fatal(1,"mailbox readback");
         if(accepted_payloads!=1) $fatal(1,"expected one staging write");
         $display("PASS native host writes confined to staging/mailbox, CPU owns I2C control and publication");
+        test_passed = 1;
         $finish;
     end
     initial begin repeat(4000) @(posedge clk); $fatal(1,"native guard watchdog"); end

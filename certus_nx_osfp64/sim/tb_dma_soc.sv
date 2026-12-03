@@ -2,6 +2,7 @@
 // AXI master BFM -> DMA target -> SoC -> synchronous RAM or polled OSFP pins.
 // Execute simultaneous reads and writes while the real CPU services the bank.
 module tb_dma_soc;
+    bit test_passed = 0;
     reg clk=0,rst=1;
     always #250 clk=~clk;
     wire [2:0] awid=3,arid=5,awsize=2,arsize=2;
@@ -110,6 +111,7 @@ module tb_dma_soc;
         read_burst('ha080,3,2,v);
         command(4,4,0,0);
         $display("PASS Host DMA commands drive PicoRV32 writes, reads and polling through OSFP 1 pins");
+        test_passed = 1;
         $finish;
     end
 endmodule

@@ -6,10 +6,18 @@
 
 ## 不接 PCIe 的第一次測試
 
-1. 安裝 Icarus Verilog 12 或更新版本、GNU Make 及 Python 3。
-2. 執行 `make test`。測試直接載入隨附的 `firmware/firmware.hex`。
-3. 要修改 firmware，安裝支援 RV32I 的 bare-metal RISC-V GCC、binutils，執行 `make firmware`，再執行 `make test-soc`。
-4. 在硬體上可先使用 `osfp_uart_top`。提供符合參數的自由運行時鐘，預設 50 MHz，UART 預設 115200 8N1。板上腳位由實際原理圖決定。
+**Radiant 2025.2.1／QuestaSim**：開啟模擬器，在 **QuestaSim Transcript** 切換到 `certus_nx_osfp64` 目錄，執行以下兩行，即可用實際 PicoRV32 韌體測試 UART、I²C 讀寫和 polling，並查看波形。
+
+```tcl
+source sim/questa/run.do
+osfp_run gui soc-uart
+```
+
+[QuestaSim 使用方法、批次回歸及全部案例](sim/questa/README_zh_TW.md)
+
+**Icarus Verilog**：安裝 Icarus Verilog 12 以上版本、GNU Make 及 Python 3，在專案根目錄執行 `make test`。兩種模擬流程都使用隨附的 `firmware/firmware.hex`。修改韌體後，可用支援 RV32I 的 bare-metal RISC-V GCC 和 binutils 執行 `make firmware`，再重跑 SoC 案例。
+
+硬體可先使用 `osfp_uart_top`。提供符合參數的自由運行時鐘，預設 50 MHz，UART 預設 115200 8N1。板上腳位由實際原理圖決定。
 
 例如讀取埠 7 的四個低頁監測 bytes，在 host 安裝 pyserial 後執行：
 

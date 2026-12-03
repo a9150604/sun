@@ -2,6 +2,7 @@
 // Boot the real firmware and drive two independent DMA mailbox slots. Uses
 // pin-level I2C targets and the application-side host bus without a PCIe IP.
 module tb_fw_slots;
+    bit test_passed = 0;
     reg clk=0, rst=1, valid=0, write_op=0;
     reg [20:0] addr=0;
     reg [31:0] wdata=0;
@@ -202,6 +203,7 @@ module tb_fw_slots;
         waitword('h12100,32'h80000c28);
         check('h10000,32'h2b2a2928); check('h10008,32'h33323130);
         $display("PASS interrupted/failed shadows retain prior generation; firmware restarts and publishes new range");
+        test_passed = 1;
         $finish;
     end
 endmodule

@@ -2,6 +2,7 @@
 // Observe the real firmware's native MMIO transactions and all 64 I2C buses.
 // A four-byte polling range keeps a complete 64-port boot regression practical.
 module tb_fw_64;
+    bit test_passed = 0;
     reg clk=0, rst=1;
     always #125 clk=~clk;
     tri1 [63:0] scl,sda;
@@ -60,6 +61,7 @@ module tb_fw_64;
         end
         release dut.cr;
         $display("PASS real PicoRV32 explicitly polls and publishes every one of 64 physical ports; CPU stall drains to idle");
+        test_passed = 1;
         $finish;
     end
     initial begin repeat(500000) @(posedge clk); $fatal(1,"firmware 64-port test timeout"); end

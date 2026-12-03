@@ -2,6 +2,7 @@
 // Shared EBR integration: transfer timing, lane isolation, bank changes,
 // concurrent engine writes, foreground byte enables and partial final words.
 module tb_buffers;
+    bit test_passed = 0;
     logic clk=0, rst=1, host_valid=0, host_write=0, host_cache=0;
     logic [2:0] host_port=0, slot=0;
     logic [7:0] host_byte=0, rx_offset=0, rx_byte=0, tx_index=0;
@@ -76,6 +77,7 @@ module tb_buffers;
         rx_we=0; host_valid=1; host_port=2;
         read_check(8,32'h000a0908,0);
         $display("PASS grouped synchronous EBR access");
+        test_passed = 1;
         $finish;
     end
 endmodule

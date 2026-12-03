@@ -1,5 +1,6 @@
 `timescale 1ns/1ps
 module tb_osfp_bank #(parameter integer N=3, CACHE_BYTES=128, FG_BYTES=128);
+    bit test_passed = 0;
     // The runner also builds N=64 for the full concurrent-port aperture test.
     localparam integer CTRL = 'h8000, CFG=0, META=4, SEQ=8, POLL_STAT=12,
                        DESC=16, CMD=20, FG_STAT=24, IDENT=28, SCRATCH_LO='h28, SCRATCH_HI='h2c;
@@ -355,6 +356,7 @@ module tb_osfp_bank #(parameter integer N=3, CACHE_BYTES=128, FG_BYTES=128);
             end
         end
         uart_scratch();
+        test_passed = 1;
         $finish;
     end
     initial begin #7_000_000; $fatal(1,"bank suite timeout addr=%h data=%h",addr,rdata); end

@@ -2,6 +2,10 @@
 
 目標為 Radiant 2025.2.1、LFD2NX-65-9BG484I、工業溫度等級。專案建立腳本以完整 OPN `-dev LFD2NX-65-9BG484I` 選擇裝置；ipgen 分別指定 `-p LFD2NX-65 -t CABGA484 -op IND` 與速度等級 `9_High-Performance_1.0V`。IP Catalog 使用的封裝欄位為 `CABGA484`。v3.0.1 的 metadata 列有 LFD2NX-65 與此封裝。 [Lattice v3.0.1 metadata](https://radiantip.latticesemi.com/IP_Repository/extract/latticesemi.com_pcie_x1_3.0.1/metadata.xml)
 
+## 在 Radiant 啟動 RTL 模擬
+
+可直接啟動隨附的 `vsim -gui`，或使用已由 **Tools → Simulation Wizard → QuestaSim → RTL** 開啟的模擬器。在 QuestaSim 的 Transcript 載入專案的 `sim/questa/run.do`。腳本直接編譯 application RTL、PicoRV32、CMIS 行為模型與 testbench，可在產生 PCIe IP 或建立板級工程之前執行。[QuestaSim 圖形介面與批次操作](../sim/questa/README_zh_TW.md)
+
 ## 建立專案
 
 從專案根目錄啟動 **Radiant 2025.2.1 Tcl Console**，或在已載入 Radiant 工具環境的 shell 執行 `radiantc radiant/create_project.tcl`。預設使用 50 MHz 的 UART 獨立頂層。以下是 Tcl Console 指令，應在未開啟其他專案時執行。

@@ -1,6 +1,7 @@
 // Eight simultaneously active buses, tested at the real 50 MHz service rate.
 `timescale 1ns/1ps
 module tb_i2c_groups;
+    bit test_passed = 0;
     localparam P = 8;
     logic clk = 0, rst_n = 0;
     always #10 clk = ~clk;
@@ -132,6 +133,7 @@ module tb_i2c_groups;
                         (i%2 == 1 && j<i+1 ? 8'h73 : 8'h00)))
                     $fatal(1,"mixed write lane %0d offset %0d",i,j);
         $display("PASS eight concurrent contexts, queued descriptors, 400 kHz timing limits, independent timeout, staging prefetch");
+        test_passed = 1;
         $finish;
     end
     initial begin #5_000_000; $fatal(1,"8-lane timeout"); end

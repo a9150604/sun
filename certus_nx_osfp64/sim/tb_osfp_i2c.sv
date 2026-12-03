@@ -1,5 +1,6 @@
 `timescale 1ns/1ps
 module tb_osfp_i2c;
+    bit test_passed = 0;
     reg clk = 0, rst_n = 0, start = 0;
     always #5 clk = ~clk;
     reg [1:0] op = 0;
@@ -169,6 +170,7 @@ module tb_osfp_i2c;
         repeat(30) @(negedge clk);
         command(0,8'h22,1,0); expect_byte(0,8'h22);
         $display("PASS invalid commands, address/data NACK, stretch, timeout, arbitration and recovery");
+        test_passed = 1;
         $finish;
     end
     initial begin #5_000_000; $fatal(1,"I2C suite timeout op=%0d len=%0d",op,length); end
